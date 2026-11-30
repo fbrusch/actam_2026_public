@@ -2,11 +2,11 @@
   "content": [
     {
       "content": null,
-      "created": "2026-11-30T12:20:55.116402Z",
+      "created": "2026-11-30T12:34:12.151501Z",
       "format": null,
       "hash": null,
       "hash_algorithm": null,
-      "last_modified": "2026-11-30T12:20:55.116402Z",
+      "last_modified": "2026-11-30T12:34:12.151501Z",
       "mimetype": null,
       "name": "notebook.ipynb",
       "path": "lesson-02/notebook.ipynb",
@@ -15,11 +15,11 @@
       "writable": true
     }
   ],
-  "created": "2026-11-30T12:20:55.956744Z",
+  "created": "2026-11-30T12:34:12.910404Z",
   "format": "json",
   "hash": null,
   "hash_algorithm": null,
-  "last_modified": "2026-11-30T12:20:55.956857Z",
+  "last_modified": "2026-11-30T12:34:12.910478Z",
   "mimetype": null,
   "name": "lesson-02",
   "path": "lesson-02",
