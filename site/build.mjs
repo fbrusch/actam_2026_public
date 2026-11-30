@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { parseSync } from '@slidev/parser'
+import MarkdownIt from 'markdown-it'
 import { publishNotebooks } from './notebooks/publish.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -164,6 +165,14 @@ await cp(browserSounddevice, path.join(dist, 'lesson-09', 'sounddevice.py'))
 await mkdir(path.join(dist, 'playground'), { recursive: true })
 await cp(path.join(root, 'site', 'notebooks', 'playground.ipynb'), path.join(dist, 'playground', 'notebook.ipynb'))
 await cp(browserSounddevice, path.join(dist, 'playground', 'sounddevice.py'))
+// The final project and the exam: the text for the students, rendered into a page.
+const examGuidelines = publicLayout
+  ? path.join(root, 'exam', 'guidelines.md')
+  : path.join(root, 'projects', 'guidelines.md')
+await mkdir(path.join(dist, 'exam'), { recursive: true })
+const examText = new MarkdownIt().render(await readFile(examGuidelines, 'utf8'))
+await writeFile(path.join(dist, 'exam', 'index.html'),
+  (await readFile(path.join(root, 'site', 'exam', 'template.html'), 'utf8')).replace('<!-- CONTENT -->', () => examText))
 // Lesson 13: the sampler notebook, with the same stand-in (it has InputStream, for the microphone).
 await mkdir(path.join(dist, 'lesson-13'), { recursive: true })
 await cp(path.join(lesson13, 'notebook.ipynb'), path.join(dist, 'lesson-13', 'notebook.ipynb'))
@@ -233,6 +242,7 @@ if (process.env.SITE_ANALYTICS_TOKEN) {
     'pysound/round/index.html',
     'lesson-12/slides/index.html',
     'lesson-13/slides/index.html',
+    'exam/index.html',
   ]
   for (const file of pages) {
     const target = path.join(dist, file)
