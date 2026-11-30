@@ -50,6 +50,9 @@ const lesson10Pages = path.join(lesson10, 'pages')
 const lesson12 = publicLayout
   ? path.join(root, 'lesson-12')
   : path.join(root, 'lesson_12', 'publish', 'lesson-12')
+const lesson13 = publicLayout
+  ? path.join(root, 'lesson-13')
+  : path.join(root, 'lesson_13', 'publish', 'lesson-13')
 const lesson11Pages = publicLayout
   ? path.join(root, 'lesson-11', 'pages')
   : path.join(root, 'lesson_11', 'publish', 'lesson-11', 'pages')
@@ -161,6 +164,10 @@ await cp(browserSounddevice, path.join(dist, 'lesson-09', 'sounddevice.py'))
 await mkdir(path.join(dist, 'playground'), { recursive: true })
 await cp(path.join(root, 'site', 'notebooks', 'playground.ipynb'), path.join(dist, 'playground', 'notebook.ipynb'))
 await cp(browserSounddevice, path.join(dist, 'playground', 'sounddevice.py'))
+// Lesson 13: the sampler notebook, with the same stand-in (it has InputStream, for the microphone).
+await mkdir(path.join(dist, 'lesson-13'), { recursive: true })
+await cp(path.join(lesson13, 'notebook.ipynb'), path.join(dist, 'lesson-13', 'notebook.ipynb'))
+await cp(browserSounddevice, path.join(dist, 'lesson-13', 'sounddevice.py'))
 // pysound: Python with sounddevice in any web page, and a synth made with it.
 await cp(path.join(root, 'site', 'pysound'), path.join(dist, 'pysound'), { recursive: true })
 buildSlides(
@@ -180,6 +187,12 @@ buildSlides(
   lesson12,
   `${basePath}lesson-12/slides/`,
   path.join(dist, 'lesson-12', 'slides'),
+)
+buildSlides(
+  'slides.md',
+  lesson13,
+  `${basePath}lesson-13/slides/`,
+  path.join(dist, 'lesson-13', 'slides'),
 )
 
 // Every notebook copied above gets a read-only page next to it, and the
@@ -219,6 +232,7 @@ if (process.env.SITE_ANALYTICS_TOKEN) {
     'pysound/editor/index.html',
     'pysound/round/index.html',
     'lesson-12/slides/index.html',
+    'lesson-13/slides/index.html',
   ]
   for (const file of pages) {
     const target = path.join(dist, file)
@@ -239,6 +253,7 @@ const slideRoutes = [
   ['lesson-09/slides', lesson09, 'slides.md'],
   ['lesson-10/slides', lesson10, 'slides.md'],
   ['lesson-12/slides', lesson12, 'slides.md'],
+  ['lesson-13/slides', lesson13, 'slides.md'],
   ['lesson-01/exercise', exerciseFolder, 'exercise.md'],
 ]
 for (const [route, folder, source] of slideRoutes) {

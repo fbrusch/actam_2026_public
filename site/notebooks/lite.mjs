@@ -45,6 +45,9 @@ export async function buildLite({ dist, notebooks, files = [] }) {
       await mkdir(path.dirname(target), { recursive: true })
       await cp(path.join(dist, relative), target)
     }
+    // A new notebook starts at the root of JupyterLite: the sounddevice stand-in goes there too.
+    const standIn = files.find((relative) => path.basename(relative) === 'sounddevice.py')
+    if (standIn) await cp(path.join(dist, standIn), path.join(work, 'contents', 'sounddevice.py'))
     const [core, kernel, server] = Object.entries(VERSIONS).map(([name, version]) => `${name}==${version}`)
     execFileSync('uvx', [
       '--from', core, '--with', kernel, '--with', server,

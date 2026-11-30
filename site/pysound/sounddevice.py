@@ -16,6 +16,15 @@ as a real sound card would.
     stream.start()
     ...
     stream.stop()
+
+The other way, the microphone: an InputStream calls its callback with the
+blocks the page has heard (the browser asks for permission first).
+
+    def callback(indata, frames, time, status):
+        recording.append(indata[:, 0].copy())
+
+    mic = sd.InputStream(samplerate=48000, channels=1, callback=callback)
+    mic.start()
 """
 import traceback
 from types import SimpleNamespace
@@ -26,6 +35,7 @@ from pyodide.ffi import create_proxy, to_js
 
 _out = js.pysoundAudio
 _streams = []
+_inputs = []
 
 
 class CallbackFlags:
@@ -122,6 +132,78 @@ _listener = create_proxy(_on_played)
 _out.onplayed = _listener
 
 
+class InputStream:
+    """The microphone, in blocks: callback(indata, frames, time, status), indata of shape (frames, 1)."""
+
+    def __init__(self, samplerate=48000, blocksize=0, channels=1, callback=None,
+                 dtype="float32", **kwargs):
+        if callback is None:
+            raise TypeError("InputStream needs a callback(indata, frames, time, status).")
+        self.samplerate = int(samplerate)            # the page's rate: the browser resamples the microphone
+        self.blocksize = int(blocksize)              # 0: the blocks as they come, 512 frames
+        self.channels = 1
+        self.callback = callback
+        self.active = False
+        self._heard = 0
+        self._pending = np.zeros(0, dtype=np.float32)
+
+    @property
+    def time(self):
+        """Seconds of sound heard since start."""
+        return self._heard / self.samplerate
+
+    def start(self):
+        if self.active:
+            return
+        self.active = True
+        self._heard = 0
+        self._pending = np.zeros(0, dtype=np.float32)
+        _inputs.append(self)
+        _out.listen()
+
+    def stop(self):
+        self.active = False
+        if self in _inputs:
+            _inputs.remove(self)
+        if not _inputs:
+            _out.unlisten()
+
+    close = abort = stop
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+
+    def _feed(self, samples):
+        size = self.blocksize or len(samples)
+        data = np.concatenate([self._pending, samples]) if len(self._pending) else samples
+        while len(data) >= size and self.active:
+            block, data = data[:size], data[size:]
+            info = SimpleNamespace(currentTime=self._heard / self.samplerate,
+                                   inputBufferAdcTime=self._heard / self.samplerate)
+            self.callback(block.reshape(-1, 1), size, info, CallbackFlags())
+            self._heard += size
+        self._pending = data
+
+
+def _on_input(block):
+    """Called by the page with each block of the microphone, a Float32Array."""
+    samples = np.frombuffer(block.to_bytes(), dtype=np.float32)
+    for stream in list(_inputs):
+        try:
+            stream._feed(samples)
+        except Exception:
+            stream.stop()
+            traceback.print_exc()
+
+
+_input_listener = create_proxy(_on_input)
+_out.oninput = _input_listener
+
+
 def play(data, samplerate=48000):
     """Play an array once, like sounddevice.play."""
     data = np.asarray(data, dtype=np.float32)
@@ -142,5 +224,5 @@ def play(data, samplerate=48000):
 
 
 def stop():
-    for stream in list(_streams):
+    for stream in list(_streams) + list(_inputs):
         stream.stop()

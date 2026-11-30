@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Knobs</title>
+  <style>
+    body { font-family: ui-monospace, Menlo, monospace; margin: 1.5rem; background: #f7f5ef; color: #182f3a; line-height: 1.5; }
+    h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+    button { font: inherit; padding: .4rem .8rem; margin: 0 .3rem .3rem 0; border: 1px solid #087e83; background: #fff; color: #087e83; cursor: pointer; }
+    button:disabled { opacity: .45; cursor: default; }
+    #state, #devices, .hint { color: #53656c; font-size: .85rem; }
+    #log { list-style: none; padding: 0; margin: 1rem 0 0; font-size: .9rem; }
+    #log li { white-space: pre; border-bottom: 1px solid #e4e9e4; padding: .1rem 0; }
+    #log li:first-child { color: #087e83; }
+    label { display: block; margin: .3rem 0; font-size: .9rem; }
+    label input { vertical-align: middle; width: 14rem; margin: 0 .6rem; }
+  </style>
+</head>
+<body>
+  <h1>Knobs</h1>
+  <button id="play" disabled>▶ start audio</button>
+  <button id="midi" disabled>connect MIDI</button>
+  <span id="devices"></span>
+  <p class="hint">Or the computer keyboard, after a click in the page: A W S E D F T G Y H U J K, from C4 to C5.</p>
+  <label>CC 1, mod wheel <input type="range" min="0" max="127" value="0" data-cc="1"></label>
+  <label>CC 74, brightness <input type="range" min="0" max="127" value="64" data-cc="74"></label>
+  <label>pitch bend <input id="bend" type="range" min="0" max="16383" value="8192"></label>
+  <ul id="log"></ul>
+  <p id="state">loading Python…</p>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
