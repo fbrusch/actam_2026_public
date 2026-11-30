@@ -15,7 +15,7 @@
 </head>
 <body>
 <header>
-  <div class="top"><h1>Python in a web page</h1><a href="../round/">Fra Martino ↗</a></div>
+  <div class="top"><h1 id="name">Python in a web page</h1><a id="more" href="../round/">Fra Martino ↗</a></div>
   <nav class="steps" id="steps"></nav>
   <div class="about">
     <div><h2 id="title"></h2><p id="text"></p></div>
@@ -39,16 +39,20 @@
     <div class="legend"><span><i></i>new since the step before</span><span><code>&lt;script src="main.js"&gt;</code> runs main.js, which gets main.py as <code>PYTHON</code></span></div>
   </section>
   <section class="pane">
-    <iframe class="preview" id="preview" title="the page" allow="autoplay"></iframe>
+    <iframe class="preview" id="preview" title="the page" allow="autoplay; microphone; midi"></iframe>
   </section>
 </div>
 
 <script type="module">
-import { steps } from './steps.js'
 import { SITE, PUBLIC, codeEditor, compose, downloadText, openPen, shortcuts } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 const params = new URLSearchParams(location.search)
+// A set of steps is a folder: steps.js and steps/1, steps/2, … The default set is this folder.
+const set = /^[a-z0-9-]+$/.test(params.get('set') ?? '') ? params.get('set') + '/' : ''
+const { steps, name = 'Python in a web page', more = null } = await import(`./${set}steps.js`)
+$('name').textContent = document.title = name
+if (more) { $('more').href = more.href; $('more').textContent = more.label } else if (set) $('more').remove()
 if (params.has('embed')) document.body.classList.add('embed')
 const toPublic = (t) => t.replaceAll(SITE, PUBLIC)
 
@@ -57,7 +61,7 @@ const cache = {}
 async function load(n) {                                       // the three files of step n, as written
   if (!cache[n]) {
     const entries = await Promise.all(Object.entries(files).map(async ([k, f]) =>
-      [k, (await (await fetch(`steps/${n}/${f}`)).text()).replaceAll('{{SITE}}', SITE)]))
+      [k, (await (await fetch(`${set}steps/${n}/${f}`)).text()).replaceAll('{{SITE}}', SITE)]))
     cache[n] = Object.fromEntries(entries)
   }
   return cache[n]
@@ -91,8 +95,8 @@ async function go(n, keepTab = false) {
 $('run').onclick = run
 shortcuts({ 'Mod+Enter': run }, $('preview'))
 $('reset').onclick = () => go(step, true)
-$('pen').onclick = () => openPen(`Python in a web page · ${steps[step - 1].title}`, editor.files(), toPublic)
-$('save').onclick = () => downloadText(`pysound-step-${step}.html`, compose(editor.files(), { swap: toPublic }).html)
+$('pen').onclick = () => openPen(`${name} · ${steps[step - 1].title}`, editor.files(), toPublic)
+$('save').onclick = () => downloadText(`pysound-${set.replace('/', '-')}step-${step}.html`, compose(editor.files(), { swap: toPublic }).html)
 
 go(step)
 </script>

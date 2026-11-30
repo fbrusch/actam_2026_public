@@ -9,6 +9,7 @@
 // asks Python to fill the queue by calling the stream's callback.
 // Browsers start audio only after a click: on `button` if given, else on the
 // first click or key press anywhere in the page.
+// The other way, sd.InputStream: the page sends the microphone to Python in blocks.
 
 const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.6/full/pyodide.mjs'
 
@@ -17,9 +18,11 @@ class Player extends AudioWorkletProcessor {
   constructor() {
     super();
     this.queue = []; this.offset = 0; this.channels = 1; this.played = 0; this.underflows = 0; this.active = false; this.tick = 0;
+    this.listening = false; this.heard = new Float32Array(512); this.filled = 0;
     this.port.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'block') this.queue.push(m.data);
+      else if (m.type === 'listen') { this.listening = m.on; this.filled = 0; }
       else if (m.type === 'start') { this.queue = []; this.offset = 0; this.channels = m.channels; this.active = true; }
       else if (m.type === 'stop') { this.queue = []; this.offset = 0; this.active = false; }
       else if (m.type === 'end') this.active = false;
@@ -27,6 +30,16 @@ class Player extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const out = outputs[0], n = out[0].length, ch = this.channels;
+    const mic = inputs[0] && inputs[0][0];
+    if (this.listening && mic) {                 // the microphone, sent on in blocks of 512
+      for (let i = 0; i < mic.length; i++) {
+        this.heard[this.filled++] = mic[i];
+        if (this.filled === this.heard.length) {
+          this.port.postMessage({ input: this.heard }, [this.heard.buffer]);
+          this.heard = new Float32Array(512); this.filled = 0;
+        }
+      }
+    }
     let starved = false;
     for (let i = 0; i < n; i++) {
       if (!this.queue.length) { for (const c of out) c[i] = 0; if (this.active) starved = true; continue; }
@@ -47,6 +60,8 @@ export const audio = {
   ready: false, engine: '', played: 0, underflows: 0, rate: 48000,
   context: null, player: null, last: null,
   onplayed: null,                      // set by sounddevice.py: fills the queue
+  oninput: null,                       // set by sounddevice.py: gets the microphone's blocks
+  microphone: null, wantInput: false, asking: false,
 
   start(rate, channels) {
     this.last = { type: 'start', rate, channels }
@@ -63,6 +78,12 @@ export const audio = {
   send(m, transfer = []) { if (this.player) this.player.post(m, transfer) },
 
   report(m) {
+    if (m.input) {
+      if (this.oninput) {
+        try { this.oninput(m.input) } catch (error) { console.error(error) }
+      }
+      return
+    }
     this.played = m.played
     this.underflows = m.underflows
     if (this.onplayed) {
@@ -82,9 +103,10 @@ export const audio = {
 
   // The same queue on the main thread, for browsers without AudioWorklet.
   script() {
-    const node = this.context.createScriptProcessor(1024, 0, 2)
-    let queue = [], offset = 0, channels = 1, played = 0, underflows = 0, active = false
+    const node = this.context.createScriptProcessor(1024, 1, 2)
+    let queue = [], offset = 0, channels = 1, played = 0, underflows = 0, active = false, listening = false
     node.onaudioprocess = (e) => {
+      if (listening) this.report({ input: new Float32Array(e.inputBuffer.getChannelData(0)) })
       const out = [e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)], n = out[0].length
       let starved = false
       for (let i = 0; i < n; i++) {
@@ -103,6 +125,7 @@ export const audio = {
       else if (m.type === 'start') { queue = []; offset = 0; channels = m.channels; active = true }
       else if (m.type === 'stop') { queue = []; offset = 0; active = false }
       else if (m.type === 'end') active = false
+      else if (m.type === 'listen') listening = m.on
     }, node }
   },
 
@@ -116,11 +139,45 @@ export const audio = {
     this.played = 0; this.underflows = 0
     if (this.last) this.send(this.last)
     this.ready = true
+    if (this.wantInput) await this.listen()
+  },
+
+  // The microphone, as it is: no echo cancellation, no noise suppression, no automatic gain.
+  // Once open it stays open, so the next recording starts at once; unlisten only stops sending.
+  async listen() {
+    this.wantInput = true
+    if (!this.ready) return
+    if (this.microphone) { this.send({ type: 'listen', on: true }); return }
+    if (this.asking) return
+    this.asking = true
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+    } finally { this.asking = false }
+    const source = this.context.createMediaStreamSource(stream)
+    source.connect(this.player.node)
+    this.microphone = { stream, source }
+    if (this.wantInput) this.send({ type: 'listen', on: true })
+  },
+  unlisten() {
+    this.wantInput = false
+    this.send({ type: 'listen', on: false })
+  },
+  closeMicrophone() {                  // and the browser's "recording" sign goes off
+    this.unlisten()
+    if (!this.microphone) return
+    this.microphone.source.disconnect()
+    for (const t of this.microphone.stream.getTracks()) t.stop()
+    this.microphone = null
   },
 
   async reopen() {
     if (!this.ready) return
     this.ready = false
+    const listening = this.wantInput
+    this.closeMicrophone()
+    this.wantInput = listening
     if (this.player) this.player.node.disconnect()
     await this.context.close()
     this.player = null
@@ -142,7 +199,7 @@ export async function startPython({ button = null, packages = ['numpy'], pyodide
   const { loadPyodide } = await import(pyodide)
   const py = await loadPyodide()
   if (packages.length) await py.loadPackage(packages)
-  const source = await (await fetch(new URL('sounddevice.py', import.meta.url))).text()
+  const source = await (await fetch(new URL('sounddevice.py', import.meta.url), { cache: 'no-cache' })).text()
   py.FS.writeFile('/home/pyodide/sounddevice.py', source)
   return py
 }
