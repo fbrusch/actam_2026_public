@@ -1,10 +1,12 @@
 /* The look of the lab and the editor. */
 :root { color-scheme: light; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
         --bg: #f7f5ef; --panel: #fff; --ink: #182f3a; --muted: #53656c; --line: #b9c6c0; --soft: #e4e9e4;
-        --accent: #087e83; --accent-soft: #d8eeec; --new: #fff1c9; --new-mark: #e0a800; --del: #fbe3df; --del-mark: #c4472f; }
+        --accent: #087e83; --accent-soft: #d8eeec; --new: #fff1c9; --new-mark: #e0a800; --del: #fbe3df; --del-mark: #c4472f;
+        --c-key: #8a3ea8; --c-str: #2f7d32; --c-num: #b5520f; --c-fun: #1f5fae; --sel: #b7dcda; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { color-scheme: dark; --bg: #11191d; --panel: #182327; --ink: #e3ece9; --muted: #9db0b2;
-    --line: #36484d; --soft: #22323a; --accent: #3fb5b0; --accent-soft: #1e3e40; --new: #3a3218; --new-mark: #e0b040; --del: #3d2420; --del-mark: #e07a62; }
+    --line: #36484d; --soft: #22323a; --accent: #3fb5b0; --accent-soft: #1e3e40; --new: #3a3218; --new-mark: #e0b040; --del: #3d2420; --del-mark: #e07a62;
+    --c-key: #d09cf0; --c-str: #8fcf8a; --c-num: #f0a868; --c-fun: #7fb4f0; --sel: #2c5552; }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -43,6 +45,15 @@ code { background: var(--soft); padding: 0 .2rem; }
 .editor.view pre { color: var(--ink); pointer-events: auto; }
 .editor.view textarea { display: none; }
 .editor textarea { background: transparent; color: var(--ink); resize: none; outline: none; caret-color: var(--accent); }
+.editor.colours pre { color: var(--ink); }
+.editor.colours textarea { color: transparent; }
+.editor.colours textarea::selection { color: transparent; background: var(--sel); }
+.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag, .hljs-name { color: var(--c-key); }
+.hljs-string, .hljs-regexp, .hljs-template-variable { color: var(--c-str); }
+.hljs-number, .hljs-attr, .hljs-attribute, .hljs-selector-class, .hljs-selector-id { color: var(--c-num); }
+.hljs-comment, .hljs-meta { color: var(--muted); }
+.hljs-title, .hljs-title.function_, .hljs-title.class_ { color: var(--c-fun); }
+.hljs-params, .hljs-variable, .hljs-property, .hljs-subst, .hljs-tag { color: inherit; }
 .preview { flex: 1; min-height: 0; border: 0; width: 100%; background: #f7f5ef; }
 .legend { font-size: .72rem; color: var(--muted); padding: .3rem .75rem; border-top: 1px solid var(--line); display: flex; gap: 1rem; flex-wrap: wrap; }
 .legend i { display: inline-block; width: .8rem; height: .8rem; background: var(--new); box-shadow: inset 3px 0 0 var(--new-mark); vertical-align: middle; margin-right: .3rem; }

@@ -34,6 +34,36 @@ export function changes(text, old) {          // which lines of text are new, an
   return { fresh, added: fresh.filter(Boolean).length, removed }
 }
 
+// --- Colours: highlight.js colours the code; the lines are split keeping the open spans ---
+const HL = 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/es/'
+const LANG = { py: 'python', js: 'javascript', css: 'css', html: 'xml' }
+let hljs = null
+const hljsReady = (async () => {
+  try {
+    const core = (await import(HL + 'core.min.js')).default
+    for (const lang of new Set(Object.values(LANG)))
+      core.registerLanguage(lang, (await import(`${HL}languages/${lang}.min.js`)).default)
+    hljs = core
+  } catch { /* offline: plain text */ }
+})()
+function splitLines(html) {                    // one piece of HTML per line, each with its spans closed
+  const out = [], open = []
+  let cur = ''
+  for (const part of html.split(/(<span[^>]*>|<\/span>|\n)/)) {
+    if (part === '\n') { out.push(cur + '</span>'.repeat(open.length)); cur = open.join('') }
+    else if (part.startsWith('<span')) { open.push(part); cur += part }
+    else if (part === '</span>') { open.pop(); cur += part }
+    else cur += part
+  }
+  out.push(cur + '</span>'.repeat(open.length))
+  return out
+}
+function colour(text, file) {                  // the lines of text as HTML, or null without colours
+  if (!hljs || !LANG[file]) return null
+  try { return splitLines(hljs.highlight(text, { language: LANG[file], ignoreIllegals: true }).value) }
+  catch { return null }
+}
+
 // --- The editor: a textarea over a <pre> that marks the lines; tabs for the files ---
 export function codeEditor({ tabs, textarea, marks, onRun = null, onChange = () => {}, showRemoved = false }) {
   let files = {}, before = null, current = null, view = false
@@ -41,9 +71,10 @@ export function codeEditor({ tabs, textarea, marks, onRun = null, onChange = () 
   for (const b of tabs.querySelectorAll('[data-file]')) b.dataset.label = b.textContent
 
   function sync() { if (current) files[current] = textarea.value }
-  function line(text, cls) {
+  function line(text, cls, html) {
     const div = document.createElement('div')
-    div.textContent = text || ' '
+    if (html) div.innerHTML = html
+    else div.textContent = text || ' '
     if (cls) div.className = cls
     return div
   }
@@ -51,12 +82,14 @@ export function codeEditor({ tabs, textarea, marks, onRun = null, onChange = () 
     const text = textarea.value, old = before?.[current]
     const viewing = view && old !== undefined
     box.classList.toggle('view', viewing)
+    box.classList.toggle('colours', !!(hljs && LANG[current]))
     if (viewing) {
       marks.replaceChildren(...diffOps(text, old).map((o) =>
-        line(o.line, o.type === 'add' && !blank(o.line) ? 'new' : o.type === 'del' && !blank(o.line) ? 'del' : '')))
+        line(o.line, o.type === 'add' && !blank(o.line) ? 'new' : o.type === 'del' && !blank(o.line) ? 'del' : '',
+             o.type === 'del' ? null : colour(o.line, current)?.[0])))
     } else {
-      const { fresh } = changes(text, old)
-      marks.replaceChildren(...text.split('\n').map((t, i) => line(t, fresh[i] ? 'new' : '')))
+      const { fresh } = changes(text, old), html = colour(text, current)
+      marks.replaceChildren(...text.split('\n').map((t, i) => line(t, fresh[i] ? 'new' : '', html?.[i])))
       marks.scrollTop = textarea.scrollTop
       marks.scrollLeft = textarea.scrollLeft
     }
@@ -79,17 +112,53 @@ export function codeEditor({ tabs, textarea, marks, onRun = null, onChange = () 
     paint()
   }
 
+  hljsReady.then(() => { if (current) paint() })
   tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-file]'); if (b) show(b.dataset.file) })
   textarea.addEventListener('input', () => { sync(); paint(); onChange(current) })
   textarea.addEventListener('scroll', () => { if (!view) { marks.scrollTop = textarea.scrollTop; marks.scrollLeft = textarea.scrollLeft } })
   textarea.addEventListener('keydown', (e) => {
     if (onRun && (e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); onRun() }
-    else if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    else if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault()
-      textarea.setRangeText(current === 'py' ? '    ' : '  ', textarea.selectionStart, textarea.selectionEnd, 'end')
-      sync(); paint(); onChange(current)
+      if (e.shiftKey) dedent()
+      else insert(unit())
+    }
+    else if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
+      e.preventDefault()                         // a new line keeps the indent; one more after : { ( [
+      const text = textarea.value, at = textarea.selectionStart
+      const before = text.slice(text.lastIndexOf('\n', at - 1) + 1, at)
+      let indent = before.match(/^[ \t]*/)[0]
+      const end = before.trimEnd()
+      if (current === 'py' ? end.endsWith(':') : /[{([]$/.test(end)) indent += unit()
+      insert('\n' + indent)
+    }
+    else if (e.key === 'Backspace' && textarea.selectionStart === textarea.selectionEnd) {
+      const text = textarea.value, at = textarea.selectionStart
+      const before = text.slice(text.lastIndexOf('\n', at - 1) + 1, at)
+      if (before.length && /^ +$/.test(before)) {   // in the indent: back by one level
+        e.preventDefault()
+        const n = (before.length - 1) % unit().length + 1
+        textarea.setSelectionRange(at - n, at)
+        insert('')
+      }
     }
   })
+  function unit() { return current === 'py' ? '    ' : '  ' }
+  function insert(s) {                           // typed text, so ⌘Z undoes it
+    if (!document.execCommand('insertText', false, s)) textarea.setRangeText(s, textarea.selectionStart, textarea.selectionEnd, 'end')
+    sync(); paint(); onChange(current)
+  }
+  function dedent() {                            // Shift+Tab: the selected lines, one level back
+    const text = textarea.value, a = textarea.selectionStart, b = textarea.selectionEnd
+    const start = text.lastIndexOf('\n', a - 1) + 1
+    const end = text.indexOf('\n', b) === -1 ? text.length : text.indexOf('\n', b)
+    const block = text.slice(start, end)
+    const out = block.split('\n').map((l) => l.replace(new RegExp(`^ {1,${unit().length}}|^\\t`), '')).join('\n')
+    if (out === block) return
+    textarea.setSelectionRange(start, end)
+    insert(out)
+    textarea.setSelectionRange(start, start + out.length)
+  }
 
   return {
     load(newFiles, newBefore, focus) {          // the files of a step, and the ones to compare with
