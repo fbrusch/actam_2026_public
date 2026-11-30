@@ -17,6 +17,17 @@ worklet plays silence and reports an underflow, as a real sound card would.
     ...
     stream.stop()
 
+The other way, the microphone: an InputStream calls its callback with the
+blocks the page has heard (the browser asks for permission first).
+
+    def callback(indata, frames, time, status):
+        blocks.append(indata[:, 0].copy())
+
+    mic = sd.InputStream(samplerate=48000, channels=1, callback=callback)
+    mic.start()
+    ...
+    mic.stop()
+
 Browsers only start audio after a click: press the button that appears when
 this module is imported.
 """
@@ -34,9 +45,19 @@ _ID = uuid.uuid4().hex[:8]
 _CHANNEL = js.BroadcastChannel.new(f"actam-audio-{_ID}")
 _page = {"played": 0, "underflows": 0, "ready": False}
 _streams = []
+_inputs = []
 
 
 def _on_message(event):
+    if getattr(event.data, "type", None) == "input":           # a block from the microphone
+        samples = np.frombuffer(event.data.data.to_bytes(), dtype=np.float32)
+        for stream in list(_inputs):
+            try:
+                stream._feed(samples)
+            except Exception:
+                stream.stop()
+                raise
+        return
     message = event.data.to_py() if hasattr(event.data, "to_py") else event.data
     if message.get("type") == "played":
         _page["played"] = int(message["frames"])
@@ -144,6 +165,63 @@ class OutputStream:
             _post({"type": "end"})
 
 
+class InputStream:
+    """The microphone, in blocks: callback(indata, frames, time, status), indata of shape (frames, 1)."""
+
+    def __init__(self, samplerate=48000, blocksize=0, channels=1, callback=None,
+                 dtype="float32", **kwargs):
+        if callback is None:
+            raise TypeError("InputStream needs a callback(indata, frames, time, status).")
+        self.samplerate = int(samplerate)            # the page's rate: the browser resamples the microphone
+        self.blocksize = int(blocksize)              # 0: the blocks as they come, 512 frames
+        self.channels = 1
+        self.callback = callback
+        self.active = False
+        self._heard = 0
+        self._pending = np.zeros(0, dtype=np.float32)
+
+    @property
+    def time(self):
+        """Seconds of sound heard since start."""
+        return self._heard / self.samplerate
+
+    def start(self):
+        if self.active:
+            return
+        self.active = True
+        self._heard = 0
+        self._pending = np.zeros(0, dtype=np.float32)
+        _inputs.append(self)
+        _post({"type": "listen", "on": True, "rate": self.samplerate})
+
+    def stop(self):
+        self.active = False
+        if self in _inputs:
+            _inputs.remove(self)
+        if not _inputs:
+            _post({"type": "listen", "on": False})
+
+    close = abort = stop
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+
+    def _feed(self, samples):
+        size = self.blocksize or len(samples)
+        data = np.concatenate([self._pending, samples]) if len(self._pending) else samples
+        while len(data) >= size and self.active:
+            block, data = data[:size], data[size:]
+            info = SimpleNamespace(currentTime=self._heard / self.samplerate,
+                                   inputBufferAdcTime=self._heard / self.samplerate)
+            self.callback(block.reshape(-1, 1), size, info, CallbackFlags())
+            self._heard += size
+        self._pending = data
+
+
 def play(data, samplerate=48000):
     """Play an array once, like sounddevice.play."""
     data = np.asarray(data, dtype=np.float32)
@@ -164,7 +242,7 @@ def play(data, samplerate=48000):
 
 
 def stop():
-    for stream in list(_streams):
+    for stream in list(_streams) + list(_inputs):
         stream.stop()
 
 
@@ -174,9 +252,11 @@ class Player extends AudioWorkletProcessor {
     super();
     this.queue = []; this.offset = 0; this.channels = 1;
     this.played = 0; this.underflows = 0; this.active = false; this.tick = 0;
+    this.listening = false; this.heard = new Float32Array(512); this.filled = 0;
     this.port.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'block') this.queue.push(m.data);
+      else if (m.type === 'listen') { this.listening = m.on; this.filled = 0; }
       else if (m.type === 'start') { this.queue = []; this.offset = 0; this.channels = m.channels; this.active = true; }
       else if (m.type === 'stop') { this.queue = []; this.offset = 0; this.active = false; }
       else if (m.type === 'end') this.active = false;
@@ -184,6 +264,16 @@ class Player extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const out = outputs[0], n = out[0].length, ch = this.channels;
+    const mic = inputs[0] && inputs[0][0];
+    if (this.listening && mic) {                 // the microphone, sent on in blocks of 512
+      for (let i = 0; i < mic.length; i++) {
+        this.heard[this.filled++] = mic[i];
+        if (this.filled === this.heard.length) {
+          this.port.postMessage({ type: 'input', data: this.heard }, [this.heard.buffer]);
+          this.heard = new Float32Array(512); this.filled = 0;
+        }
+      }
+    }
     let starved = false;
     for (let i = 0; i < n; i++) {
       if (!this.queue.length) { for (const c of out) c[i] = 0; if (this.active) starved = true; continue; }
@@ -203,7 +293,7 @@ registerProcessor('actam-player', Player);
 _PANEL = """
 <div id="actam-audio-ID" style="font-family: ui-monospace, Menlo, monospace; font-size: 13px; display: flex; gap: 12px; align-items: center;">
   <button style="font: inherit; padding: 6px 12px; border: 1px solid #087e83; background: #087e83; color: #fff; cursor: pointer;">&#9654; audio</button>
-  <span class="state">audio off: press the button</span>
+  <span class="state">audio off: press the button, or any key</span>
 </div>
 <script>
 (() => {
@@ -211,15 +301,18 @@ _PANEL = """
   const button = root.querySelector('button'), state = root.querySelector('.state');
   const channel = new BroadcastChannel('actam-audio-ID');
   let context = null, player = null, engine = '', rate = 48000, received = 0;
+  let wantInput = false, micStream = null, mic = null;   // the microphone, once asked for
+  let micNote = '';                                      // shown after the audio state, so it is not overwritten
   const report = (m) => {
     channel.postMessage(m);
-    state.textContent = 'audio on (' + engine + ') · ' + (m.frames / context.sampleRate).toFixed(1) + ' s played · underflows: ' + m.underflows;
+    state.textContent = 'audio on (' + engine + ') · ' + (m.frames / context.sampleRate).toFixed(1) + ' s played · underflows: ' + m.underflows + micNote;
   };
   // The same queue logic as the worklet, on the main thread: the fallback.
   function scriptPlayer() {
-    const node = context.createScriptProcessor(1024, 0, 2);
-    let queue = [], offset = 0, channels = 1, played = 0, underflows = 0, active = false, tick = 0;
+    const node = context.createScriptProcessor(1024, 1, 2);
+    let queue = [], offset = 0, channels = 1, played = 0, underflows = 0, active = false, tick = 0, listening = false;
     node.onaudioprocess = (e) => {
+      if (listening) channel.postMessage({ type: 'input', data: new Float32Array(e.inputBuffer.getChannelData(0)) });
       const out = [e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)], n = out[0].length;
       let starved = false;
       for (let i = 0; i < n; i++) {
@@ -238,7 +331,8 @@ _PANEL = """
       else if (m.type === 'start') { queue = []; offset = 0; channels = m.channels; active = true; }
       else if (m.type === 'stop') { queue = []; offset = 0; active = false; }
       else if (m.type === 'end') active = false;
-    } };
+      else if (m.type === 'listen') listening = m.on;
+    }, node };
   }
   async function workletPlayer() {
     const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
@@ -247,29 +341,63 @@ _PANEL = """
     await Promise.race([loaded, late]);
     const node = new AudioWorkletNode(context, 'actam-player', { outputChannelCount: [2] });
     node.connect(context.destination);
-    node.port.onmessage = (e) => report(e.data);
-    return { post(m) { node.port.postMessage(m, m.data ? [m.data.buffer] : []); } };
+    node.port.onmessage = (e) => e.data.type === 'input' ? channel.postMessage(e.data) : report(e.data);
+    return { post(m) { node.port.postMessage(m, m.data ? [m.data.buffer] : []); }, node };
   }
   async function open(r) {
     if (context && context.sampleRate === r) return;
     if (context) await context.close();
+    mic = null;
     context = new AudioContext({ sampleRate: r, latencyHint: 'interactive' });
     try { player = await workletPlayer(); engine = 'AudioWorklet'; }
     catch (error) { player = scriptPlayer(); engine = 'ScriptProcessor'; }
+    if (wantInput) await listen();
+  }
+  // The microphone as it is: no echo cancellation, no noise suppression, no automatic gain.
+  // Once open it stays open, so the next recording starts at once.
+  async function listen() {
+    wantInput = true;
+    if (!player) { state.textContent = 'microphone asked for: press the button to start it'; return; }
+    try {
+      if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (error) {
+      micNote = ' · microphone blocked (' + error.name + '): allow it from the icon in the address bar';
+      state.textContent = 'audio on (' + engine + ')' + micNote; return;
+    }
+    micNote = '';
+    if (!mic) { mic = context.createMediaStreamSource(micStream); mic.connect(player.node); }
+    const device = (micStream.getAudioTracks()[0] || {}).label || 'microphone';   // which input: a virtual one records silence
+    if (wantInput) { player.post({ type: 'listen', on: true }); micNote = ' · recording from: ' + device; }
   }
   let lastStart = null, pending = [];
-  button.onclick = async () => {
+  async function turnOn() {
+    if (button.disabled) return;
+    button.disabled = true;
     try {
       await open(rate); await context.resume();
       if (lastStart) player.post(lastStart);
       for (const m of pending) player.post(m);
       pending = [];
       channel.postMessage({ type: 'ready' });
-      button.disabled = true; button.textContent = 'audio on'; state.textContent = 'audio on (' + engine + ')';
-    } catch (error) { state.textContent = 'audio failed: ' + error; }
+      button.textContent = 'audio on'; state.textContent = 'audio on (' + engine + ')';
+    } catch (error) { button.disabled = false; state.textContent = 'audio failed: ' + error; }
+  }
+  button.onclick = turnOn;
+  // Any click or key in the page is a gesture that allows sound: Shift+Enter on the next cell is enough.
+  const once = () => {
+    removeEventListener('pointerdown', once, true); removeEventListener('keydown', once, true);
+    if (document.body.contains(root)) turnOn();          // not for a panel the notebook has replaced
   };
+  addEventListener('pointerdown', once, true); addEventListener('keydown', once, true);
   channel.onmessage = async (e) => {
     const m = e.data; received++;
+    if (m.type === 'listen') {
+      if (m.on) { if (!context) rate = m.rate || rate; await listen(); }
+      else { wantInput = false; if (player) player.post({ type: 'listen', on: false }); if (micNote.startsWith(' · recording from')) micNote = ''; }
+      return;
+    }
+    if (m.type === 'input') return;
     if (m.type === 'start') { rate = m.rate; lastStart = m; if (context) await open(rate); }
     if (m.type === 'stop') lastStart = null;
     if (m.type === 'played' || m.type === 'ready') return;

@@ -90,7 +90,7 @@
     <div class="legend"><span><i></i>new</span><span><i class="del"></i>removed</span><span><code>&lt;link href="style.css"&gt;</code> and <code>&lt;script src="main.js"&gt;</code> bring in the other files; main.js gets main.py as <code>PYTHON</code></span></div>
   </section>
   <section class="pane">
-    <iframe class="preview" id="preview" title="the page" allow="autoplay"></iframe>
+    <iframe class="preview" id="preview" title="the page" allow="autoplay; microphone; midi"></iframe>
   </section>
 </div>
 
@@ -312,17 +312,19 @@ async function readFolder(dir) {
 }
 
 // --- The lab, as a starting point ---
+// ?set=voice: the steps of another set of the lab.
+const labSet = /^[a-z0-9-]+$/.test(new URLSearchParams(location.search).get('set') ?? '') ? new URLSearchParams(location.search).get('set') + '/' : ''
 async function fromLab() {
-  const { steps } = await import('../lab/steps.js')
+  const { steps, name = 'Python in a web page' } = await import(`../lab/${labSet}steps.js`)
   const text = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent
-  const lab = new URL('../lab/steps/', import.meta.url)
+  const lab = new URL(`../lab/${labSet}steps/`, import.meta.url)
   const out = await Promise.all(steps.map(async (s, i) => {
     const files = { css: '' }
     for (const [k, f] of Object.entries(FILES)) if (k !== 'css')
       files[k] = (await (await fetch(new URL(`${i + 1}/${f}`, lab))).text()).replaceAll('{{SITE}}', PUBLIC)
     return { title: s.title, notes: text(s.text), files }
   }))
-  return { ...blankPath('Python in a web page'), steps: out }
+  return { ...blankPath(name), steps: out }
 }
 
 // --- Controls ---

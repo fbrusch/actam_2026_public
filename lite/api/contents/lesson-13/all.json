@@ -1,0 +1,43 @@
+{
+  "content": [
+    {
+      "content": null,
+      "created": "2026-11-30T12:20:55.127511Z",
+      "format": null,
+      "hash": null,
+      "hash_algorithm": null,
+      "last_modified": "2026-11-30T12:20:55.127511Z",
+      "mimetype": "text/x-python",
+      "name": "sounddevice.py",
+      "path": "lesson-13/sounddevice.py",
+      "size": 17310,
+      "type": "file",
+      "writable": true
+    },
+    {
+      "content": null,
+      "created": "2026-11-30T12:20:55.125810Z",
+      "format": null,
+      "hash": null,
+      "hash_algorithm": null,
+      "last_modified": "2026-11-30T12:20:55.125810Z",
+      "mimetype": null,
+      "name": "notebook.ipynb",
+      "path": "lesson-13/notebook.ipynb",
+      "size": 4525,
+      "type": "notebook",
+      "writable": true
+    }
+  ],
+  "created": "2026-11-30T12:20:55.969306Z",
+  "format": "json",
+  "hash": null,
+  "hash_algorithm": null,
+  "last_modified": "2026-11-30T12:20:55.969691Z",
+  "mimetype": null,
+  "name": "lesson-13",
+  "path": "lesson-13",
+  "size": null,
+  "type": "directory",
+  "writable": true
+}
